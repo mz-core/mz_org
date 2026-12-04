@@ -24,7 +24,7 @@ local ACTION_TOKEN = {
 local DUTY_ORG_TYPES = { job = true, gang = true, business = true, government = true, event = true }
 local APPEARANCE_FIELDS = {
   accent = true, accent2 = true, brand = true, headerIcon = true,
-  badge = true, position = true, width = true
+  badge = true, position = true, width = true, logoUrl = true
 }
 local FEATURE_TYPES = {
   overview = ORG_TYPES,
@@ -219,7 +219,10 @@ local function normalizeAppearance(values)
   local result = {}
   for field, value in pairs(values) do
     if not APPEARANCE_FIELDS[field] then return false, 'unknown_appearance_field' end
-    if field == 'accent' or field == 'accent2' then
+    if field == 'logoUrl' then
+      if not MZOrgMenuProfiles.ValidLogoUrl(value) then return false, 'invalid_logo_url' end
+      result[field] = value
+    elseif field == 'accent' or field == 'accent2' then
       if type(value) ~= 'string' or not value:match('^#%x%x%x%x%x%x$') then return false, 'invalid_color' end
       result[field] = value:upper()
     elseif field == 'position' then

@@ -18,6 +18,7 @@ local function fail(errorMessage)
 end
 
 local function sendResponse(src, requestId, response)
+  if MZOrgTerminal.Deliver(requestId, response) then return end
   TriggerClientEvent('mz_org:client:serverResponse', src, requestId, response)
 end
 
@@ -63,10 +64,10 @@ local function safeExport(resourceName, exportName, ...)
     return nil
   end
 
-  local args = { ... }
+  local args = table.pack(...)
   local success, result, extra = pcall(function()
     local resourceExports = exports[resourceName]
-    return resourceExports[exportName](resourceExports, table.unpack(args))
+    return resourceExports[exportName](resourceExports, table.unpack(args, 1, args.n))
   end)
 
   if not success then
@@ -193,8 +194,9 @@ local function translateError(err, fallback)
   return messages[tostring(err or '')] or fallback or 'Nao foi possivel concluir a acao.'
 end
 
-RegisterNetEvent('mz_org:server:listRecruitment', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:listRecruitment', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'listRecruitment') then return end
+  local src = terminalSource
   local filters = normalizeFilters(payload)
 
   if not canViewRecruitment(src, filters.orgCode) then
@@ -225,8 +227,9 @@ RegisterNetEvent('mz_org:server:listRecruitment', function(requestId, payload)
   sendResponse(src, requestId, ok(out))
 end)
 
-RegisterNetEvent('mz_org:server:getRecruitment', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:getRecruitment', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'getRecruitment') then return end
+  local src = terminalSource
   local id = normalizeString(type(payload) == 'table' and payload.id or nil, 64)
   local orgCode = normalizeString(type(payload) == 'table' and payload.orgCode or nil, 48)
 
@@ -256,8 +259,9 @@ RegisterNetEvent('mz_org:server:getRecruitment', function(requestId, payload)
   sendResponse(src, requestId, ok(item))
 end)
 
-RegisterNetEvent('mz_org:server:createRecruitment', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:createRecruitment', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'createRecruitment') then return end
+  local src = terminalSource
   payload = type(payload) == 'table' and payload or {}
 
   local orgCode = normalizeString(payload.orgCode, 48)
@@ -289,7 +293,7 @@ RegisterNetEvent('mz_org:server:createRecruitment', function(requestId, payload)
     desiredGradeLevel = desiredGradeLevel,
     desiredGradeCode = normalizeString(payload.desiredGradeCode or payload.gradeCode, 64),
     note = normalizeString(payload.note, 1000)
-  })
+  }, MZOrgTerminal.CommitGuard(src, payload, 'createRecruitment'))
 
   if result ~= true then
     sendResponse(src, requestId, fail(translateError(dataOrErr, 'Nao foi possivel criar a candidatura.')))
@@ -299,8 +303,9 @@ RegisterNetEvent('mz_org:server:createRecruitment', function(requestId, payload)
   sendResponse(src, requestId, ok(normalizeRecruitmentRow(dataOrErr) or dataOrErr or {}))
 end)
 
-RegisterNetEvent('mz_org:server:approveRecruitment', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:approveRecruitment', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'approveRecruitment') then return end
+  local src = terminalSource
   payload = type(payload) == 'table' and payload or {}
   local id = normalizeNumber(payload.id, 0, 1, nil)
 
@@ -318,7 +323,7 @@ RegisterNetEvent('mz_org:server:approveRecruitment', function(requestId, payload
     gradeLevel = payload.gradeLevel,
     gradeCode = normalizeString(payload.gradeCode, 64),
     note = normalizeString(payload.note, 1000)
-  })
+  }, MZOrgTerminal.CommitGuard(src, payload, 'approveRecruitment'))
 
   if result ~= true then
     sendResponse(src, requestId, fail(translateError(dataOrErr, 'Nao foi possivel aprovar a candidatura.')))
@@ -328,8 +333,9 @@ RegisterNetEvent('mz_org:server:approveRecruitment', function(requestId, payload
   sendResponse(src, requestId, ok(dataOrErr or {}))
 end)
 
-RegisterNetEvent('mz_org:server:rejectRecruitment', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:rejectRecruitment', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'rejectRecruitment') then return end
+  local src = terminalSource
   payload = type(payload) == 'table' and payload or {}
   local id = normalizeNumber(payload.id, 0, 1, nil)
 
@@ -343,7 +349,7 @@ RegisterNetEvent('mz_org:server:rejectRecruitment', function(requestId, payload)
     return
   end
 
-  local result, dataOrErr = safeExport('mz_org', 'RejectOrgRecruitment', src, id, normalizeString(payload.reason or payload.note, 1000))
+  local result, dataOrErr = safeExport('mz_org', 'RejectOrgRecruitment', src, id, normalizeString(payload.reason or payload.note, 1000), MZOrgTerminal.CommitGuard(src, payload, 'rejectRecruitment'))
   if result ~= true then
     sendResponse(src, requestId, fail(translateError(dataOrErr, 'Nao foi possivel recusar a candidatura.')))
     return
@@ -352,8 +358,9 @@ RegisterNetEvent('mz_org:server:rejectRecruitment', function(requestId, payload)
   sendResponse(src, requestId, ok(normalizeRecruitmentRow(dataOrErr) or dataOrErr or {}))
 end)
 
-RegisterNetEvent('mz_org:server:cancelRecruitment', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:cancelRecruitment', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'cancelRecruitment') then return end
+  local src = terminalSource
   payload = type(payload) == 'table' and payload or {}
   local id = normalizeNumber(payload.id, 0, 1, nil)
 
@@ -367,7 +374,7 @@ RegisterNetEvent('mz_org:server:cancelRecruitment', function(requestId, payload)
     return
   end
 
-  local result, dataOrErr = safeExport('mz_org', 'CancelOrgRecruitment', src, id, normalizeString(payload.reason or payload.note, 1000))
+  local result, dataOrErr = safeExport('mz_org', 'CancelOrgRecruitment', src, id, normalizeString(payload.reason or payload.note, 1000), MZOrgTerminal.CommitGuard(src, payload, 'cancelRecruitment'))
   if result ~= true then
     sendResponse(src, requestId, fail(translateError(dataOrErr, 'Nao foi possivel arquivar a candidatura.')))
     return

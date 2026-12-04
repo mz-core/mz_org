@@ -81,6 +81,12 @@ function MZOrgSession.IsRevisionCurrent(source, revision)
   return source ~= nil and revision ~= nil and CurrentRevision[source] == revision
 end
 
+function MZOrgSession.IsStaffRevision(source, revision)
+  local scope = SessionScopes[tonumber(source)]
+  return scope ~= nil and scope.staff == true and MZOrgSession.IsRevisionCurrent(source, revision)
+end
+
+
 local function collectCapabilities(rawOrg)
   local capabilities, seen = {}, {}
   for _, field in ipairs({ 'capabilities', 'permissions' }) do
@@ -360,8 +366,6 @@ local function buildLegacyModules(owner, organizations, staff)
 end
 
 local function displayName(source, player)
-  local name = GetPlayerName(source)
-  if name and name ~= '' then return name end
   local charinfo = type(player) == 'table' and player.charinfo or nil
   if type(charinfo) == 'table' then
     local full = (tostring(charinfo.firstname or '') .. ' ' .. tostring(charinfo.lastname or ''))
@@ -481,6 +485,10 @@ RegisterNetEvent('mz_org:server:requestSession', function(requestId, payload)
   if type(requestId) ~= 'number' then
     payload = type(requestId) == 'table' and requestId or payload
     requestId = nil
+  end
+  if normalizeRequest(payload).id ~= 'staff' then
+    if not MZOrgTerminal.Require(sourceId, requestId, payload) then return end
+    payload = { requestedEntry = 'organization', requestedOrgCode = Config.Terminal.orgCode }
   end
   local session, err = MZOrgSession.Build(sourceId, payload)
   if not session then

@@ -3,9 +3,14 @@ export function money(value: unknown) {
 }
 
 export function dateTime(value: unknown) {
-  if (!value) return "—"
-  const date = new Date(String(value))
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
+  if (value == null || value === "") return "\u2014"
+  const text = String(value).trim()
+  const numeric = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : null
+  // Database adapters can return Unix timestamps in seconds or milliseconds.
+  const date = numeric !== null
+    ? new Date(numeric < 100_000_000_000 ? numeric * 1000 : numeric)
+    : new Date(text)
+  return Number.isNaN(date.getTime()) ? "\u2014" : date.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
 }
 
 export function initials(name: string) {

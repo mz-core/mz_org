@@ -18,6 +18,7 @@ local function fail(errorMessage)
 end
 
 local function sendResponse(src, requestId, response)
+  if MZOrgTerminal.Deliver(requestId, response) then return end
   TriggerClientEvent('mz_org:client:serverResponse', src, requestId, response)
 end
 
@@ -110,8 +111,9 @@ end
 
 exports('ListOrgLogsSecure', listOrganizationLogs)
 
-RegisterNetEvent('mz_org:server:listLogs', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:listLogs', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'listLogs') then return end
+  local src = terminalSource
   local filters = normalizeFilters(payload)
 
   local exportName = filters.orgCode and 'ListOrganizationLogs' or 'ListGlobalLogsSecure'

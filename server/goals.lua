@@ -18,6 +18,7 @@ local function fail(errorMessage)
 end
 
 local function sendResponse(src, requestId, response)
+  if MZOrgTerminal.Deliver(requestId, response) then return end
   TriggerClientEvent('mz_org:client:serverResponse', src, requestId, response)
 end
 
@@ -75,10 +76,10 @@ local function safeExport(resourceName, exportName, ...)
     return nil
   end
 
-  local args = { ... }
+  local args = table.pack(...)
   local success, result, extra = pcall(function()
     local resourceExports = exports[resourceName]
-    return resourceExports[exportName](resourceExports, table.unpack(args))
+    return resourceExports[exportName](resourceExports, table.unpack(args, 1, args.n))
   end)
 
   if not success then
@@ -180,8 +181,9 @@ local function normalizeGoalRow(row)
   }
 end
 
-RegisterNetEvent('mz_org:server:listGoals', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:listGoals', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'listGoals') then return end
+  local src = terminalSource
   local filters = normalizeFilters(payload)
 
   if not canViewGoals(src, filters.orgCode) then
@@ -212,8 +214,9 @@ RegisterNetEvent('mz_org:server:listGoals', function(requestId, payload)
   sendResponse(src, requestId, ok(out))
 end)
 
-RegisterNetEvent('mz_org:server:getGoal', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:getGoal', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'getGoal') then return end
+  local src = terminalSource
   local id = normalizeString(type(payload) == 'table' and payload.id or nil, 64)
   local orgCode = normalizeString(type(payload) == 'table' and payload.orgCode or nil, 48)
 
@@ -238,8 +241,9 @@ RegisterNetEvent('mz_org:server:getGoal', function(requestId, payload)
   sendResponse(src, requestId, ok(item))
 end)
 
-RegisterNetEvent('mz_org:server:createGoal', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:createGoal', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'createGoal') then return end
+  local src = terminalSource
   payload = type(payload) == 'table' and payload or {}
 
   local orgCode = normalizeString(payload.orgCode, 48)
@@ -272,7 +276,7 @@ RegisterNetEvent('mz_org:server:createGoal', function(requestId, payload)
     return
   end
 
-  local result, dataOrErr = safeExport('mz_org', 'CreateOrgGoal', src, orgCode, data)
+  local result, dataOrErr = safeExport('mz_org', 'CreateOrgGoal', src, orgCode, data, MZOrgTerminal.CommitGuard(src, payload, 'createGoal'))
   if result ~= true then
     local message = 'Nao foi possivel criar a meta.'
     if dataOrErr == 'invalid_org' or dataOrErr == 'org_not_found' then message = 'Organizacao invalida.' end

@@ -163,10 +163,14 @@ end
 
 function MZOrgMenuRequest.Request(eventName, payload, callback, options)
   options = type(options) == 'table' and options or {}
-  callback = type(callback) == 'function' and callback or function() end
+  local callbackMeta = type(callback) == 'table' and getmetatable(callback) or nil
+  if type(callback) ~= 'function' and not (type(callbackMeta) == 'table' and type(callbackMeta.__call) == 'function') then
+    callback = function() end
+  end
 
   local requestId = nextRequestId()
   local serverPayload, envelope = MZOrgContext.NormalizeRequestEnvelope(payload)
+  if envelope and type(serverPayload) == 'table' then serverPayload._context = envelope end
   local contextual = options.contextual == true
   local expected = contextual and copyContext(currentContext()) or nil
 

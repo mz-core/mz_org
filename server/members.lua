@@ -18,6 +18,7 @@ local function fail(errorMessage)
 end
 
 local function sendResponse(src, requestId, response)
+  if MZOrgTerminal.Deliver(requestId, response) then return end
   TriggerClientEvent('mz_org:client:serverResponse', src, requestId, response)
 end
 
@@ -43,10 +44,10 @@ local function safeExport(resourceName, exportName, ...)
     return nil
   end
 
-  local args = { ... }
+  local args = table.pack(...)
   local success, result, extra = pcall(function()
     local resourceExports = exports[resourceName]
-    return resourceExports[exportName](resourceExports, table.unpack(args))
+    return resourceExports[exportName](resourceExports, table.unpack(args, 1, args.n))
   end)
 
   if not success then
@@ -153,8 +154,9 @@ local function normalizeMember(row)
   }
 end
 
-RegisterNetEvent('mz_org:server:listMembers', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:listMembers', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'listMembers') then return end
+  local src = terminalSource
   local orgCode = normalizeOrgCode(type(payload) == 'table' and payload.orgCode or nil)
 
   if not orgCode then
@@ -196,8 +198,9 @@ RegisterNetEvent('mz_org:server:listMembers', function(requestId, payload)
   sendResponse(src, requestId, ok(out))
 end)
 
-RegisterNetEvent('mz_org:server:inviteMember', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:inviteMember', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'inviteMember') then return end
+  local src = terminalSource
   local orgCode = normalizeOrgCode(type(payload) == 'table' and payload.orgCode or nil)
   local citizenid = normalizeCitizenId(type(payload) == 'table' and (payload.citizenid or payload.targetCitizenId or payload.passport) or nil)
   local targetId = normalizeTargetId(type(payload) == 'table' and (payload.targetId or payload.targetSource) or nil)
@@ -234,9 +237,9 @@ RegisterNetEvent('mz_org:server:inviteMember', function(requestId, payload)
 
   local result, dataOrErr = nil, nil
   if citizenid then
-    result, dataOrErr = safeExport('mz_org', 'InviteOrgMemberByCitizenId', src, orgCode, citizenid, options)
+    result, dataOrErr = safeExport('mz_org', 'InviteOrgMemberByCitizenId', src, orgCode, citizenid, options, MZOrgTerminal.CommitGuard(src, payload, 'inviteMember'))
   elseif Config and Config.AllowLegacyTargetSourceInvite == true then
-    result, dataOrErr = safeExport('mz_org', 'InviteOrgMember', src, orgCode, targetId, options)
+    result, dataOrErr = safeExport('mz_org', 'InviteOrgMember', src, orgCode, targetId, options, MZOrgTerminal.CommitGuard(src, payload, 'inviteMember'))
   else
     sendResponse(src, requestId, fail('CitizenID do player alvo invalido.'))
     return
@@ -261,8 +264,9 @@ RegisterNetEvent('mz_org:server:inviteMember', function(requestId, payload)
   sendResponse(src, requestId, ok(dataOrErr or {}))
 end)
 
-RegisterNetEvent('mz_org:server:removeMember', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:removeMember', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'removeMember') then return end
+  local src = terminalSource
   local orgCode = normalizeOrgCode(type(payload) == 'table' and payload.orgCode or nil)
   local citizenid = normalizeCitizenId(type(payload) == 'table' and payload.citizenid or nil)
 
@@ -281,7 +285,7 @@ RegisterNetEvent('mz_org:server:removeMember', function(requestId, payload)
     return
   end
 
-  local result, dataOrErr = safeExport('mz_org', 'RemoveOrgMember', src, orgCode, citizenid)
+  local result, dataOrErr = safeExport('mz_org', 'RemoveOrgMember', src, orgCode, citizenid, {}, MZOrgTerminal.CommitGuard(src, payload, 'removeMember'))
   if result ~= true then
     local message = 'Nao foi possivel remover o membro.'
     if dataOrErr == 'invalid_target' then message = 'Membro alvo invalido.' end
@@ -329,7 +333,7 @@ local function memberGradeAction(src, requestId, payload, action)
   local exportName = action == 'demote' and 'DemoteOrgMemberSecure' or 'PromoteOrgMemberSecure'
   local result, dataOrErr = safeExport('mz_org', exportName, src, orgCode, citizenid, {
     reason = reason
-  })
+  }, MZOrgTerminal.CommitGuard(src, payload, action == 'demote' and 'demoteMember' or 'promoteMember'))
   if result ~= true then
     local message = action == 'demote' and 'Nao foi possivel rebaixar o membro.' or 'Nao foi possivel promover o membro.'
     if dataOrErr == 'invalid_target' then message = 'Membro alvo invalido.' end
@@ -370,16 +374,19 @@ local function memberGradeAction(src, requestId, payload, action)
   sendResponse(src, requestId, ok(dataOrErr))
 end
 
-RegisterNetEvent('mz_org:server:promoteMember', function(requestId, payload)
-  memberGradeAction(source, requestId, payload, 'promote')
+MZOrgTerminal.RegisterLegacy('mz_org:server:promoteMember', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'promoteMember') then return end
+  memberGradeAction(terminalSource, requestId, payload, 'promote')
 end)
 
-RegisterNetEvent('mz_org:server:demoteMember', function(requestId, payload)
-  memberGradeAction(source, requestId, payload, 'demote')
+MZOrgTerminal.RegisterLegacy('mz_org:server:demoteMember', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'demoteMember') then return end
+  memberGradeAction(terminalSource, requestId, payload, 'demote')
 end)
 
-RegisterNetEvent('mz_org:server:setOrgLeader', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:setOrgLeader', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'setOrgLeader') then return end
+  local src = terminalSource
   payload = type(payload) == 'table' and payload or {}
 
   local orgCode = normalizeOrgCode(payload.orgCode)
@@ -414,7 +421,7 @@ RegisterNetEvent('mz_org:server:setOrgLeader', function(requestId, payload)
 
   local result, dataOrErr = safeExport('mz_org', 'SetOrgLeaderByCitizenId', src, orgCode, citizenid, {
     reason = reason
-  })
+  }, MZOrgTerminal.CommitGuard(src, payload, 'setOrgLeader'))
 
   if result ~= true then
     local message = 'Nao foi possivel definir o lider.'

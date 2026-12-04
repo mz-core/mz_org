@@ -4,7 +4,7 @@ local ORG_TYPES = { job = true, gang = true, business = true, government = true,
 local DUTY_ORG_TYPES = { job = true, gang = true, business = true, government = true, event = true }
 local APPEARANCE_FIELDS = {
   accent = true, accent2 = true, brand = true, headerIcon = true,
-  badge = true, position = true, width = true
+  badge = true, position = true, width = true, logoUrl = true
 }
 local PUBLIC_METADATA_FIELDS = { category = true, locale = true }
 local POSITIONS = { left = true, right = true, center = true }
@@ -59,6 +59,10 @@ local function normalizeMetadata(metadata)
 end
 
 local function normalizeAppearanceValue(field, value)
+  if field == 'logoUrl' then
+    if not MZOrgMenuProfiles.ValidLogoUrl(value) then return nil, 'invalid_logo_url' end
+    return value
+  end
   if field == 'accent' or field == 'accent2' then
     value = trim(value)
     if not value or not value:match('^#%x%x%x%x%x%x$') then return nil, 'invalid_color:' .. field end

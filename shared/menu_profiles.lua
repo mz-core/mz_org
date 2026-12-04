@@ -3,6 +3,11 @@ MZOrgMenuProfiles = MZOrgMenuProfiles or {}
 local MIN_WIDTH = 320
 local MAX_WIDTH = 640
 local POSITIONS = { left = true, right = true, center = true }
+function MZOrgMenuProfiles.ValidLogoUrl(value)
+  if type(value) ~= 'string' or #value > 512 or value:find('[%s%z\1-\31\127<>"\\]') then return false end
+  local host = value:match('^https://([^/%?#]+)')
+  return host ~= nil and host:match('^[%w%.%-]+$') ~= nil and host:match('^[%w]') ~= nil
+end
 local ICONS = {
   shield = true,
   skull = true,
@@ -162,6 +167,7 @@ function MZOrgMenuProfiles.Resolve(orgType, ui)
   resolved.title = trim(ui.title, 96) or resolved.panelTitle
   resolved.subtitle = trim(ui.subtitle, 128) or resolved.label
   resolved.brand = trim(ui.brand, 48) or 'MZ Organizations'
+  resolved.logoUrl = MZOrgMenuProfiles.ValidLogoUrl(ui.logoUrl) and ui.logoUrl or nil
   local requestedIcon = trim(ui.headerIcon, 32) or trim(ui.icon, 32)
   resolved.icon = ICONS[requestedIcon or ''] and requestedIcon or resolved.icon
   resolved.badge = trim(ui.badge, 16) or actualType:upper()

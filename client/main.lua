@@ -1,4 +1,5 @@
 local isOpen = false
+local fallbackOpen = false
 
 local function sendServerRequest(eventName, payload, cb)
   return MZOrgMenuRequest.Request(eventName, payload, cb)
@@ -15,6 +16,10 @@ local function sendOpenMessage(initialModule, mode)
 end
 
 local function openPanel(initialModule, mode)
+  if mode == 'staff' and fallbackOpen then
+    fallbackOpen = false
+    TriggerServerEvent('mz_org:server:terminalFallbackClose')
+  end
   if isOpen then
     sendOpenMessage(initialModule, mode)
     return
@@ -31,6 +36,7 @@ end
 
 local function closePanel()
   if not isOpen then return end
+  fallbackOpen = false
 
   isOpen = false
   SetNuiFocus(false, false)
@@ -40,44 +46,7 @@ local function closePanel()
   })
 end
 
-RegisterCommand(Config.Commands.Dev, function()
-  if Config.DebugCommands == true and MZOrgMenuRouter.CanUseNui() then
-    openPanel('dashboard', 'hub')
-  else
-    MZOrgMenuCommon.Notify('Comando de desenvolvimento desativado.', 'error')
-  end
-end, false)
-
-RegisterCommand(Config.Commands.Main, function()
-  if MZOrgMenuRouter.ShouldUseOrganizationMenu() then
-    MZOrgMenuRouter.OpenOrganizations('job', Config.Commands.Main)
-  elseif MZOrgMenuRouter.CanUseNui() then
-    openPanel('legal', 'legal')
-  else
-    MZOrgMenuCommon.Notify('Interface organizacional desativada.', 'error')
-  end
-end, false)
-
-RegisterCommand(Config.Commands.Org, function()
-  if MZOrgMenuRouter.ShouldUseOrganizationMenu() then
-    MZOrgMenuRouter.OpenOrganizations('job', Config.Commands.Org)
-  elseif MZOrgMenuRouter.CanUseNui() then
-    openPanel('legal', 'legal')
-  else
-    MZOrgMenuCommon.Notify('Interface organizacional desativada.', 'error')
-  end
-end, false)
-
-RegisterCommand(Config.Commands.Gang, function()
-  if MZOrgMenuRouter.ShouldUseOrganizationMenu() then
-    MZOrgMenuRouter.OpenOrganizations('gang', Config.Commands.Gang)
-  elseif MZOrgMenuRouter.CanUseNui() then
-    openPanel('gang', 'illegal')
-  else
-    MZOrgMenuCommon.Notify('Nenhuma interface disponivel.', 'error')
-  end
-end, false)
-
+-- Organization access is opened by the configured terminal.
 local staffMenuCommand = (Config.MenuArchitecture or {}).staffCommand or 'stafforg'
 if staffMenuCommand ~= Config.Commands.Staff then
   RegisterCommand(staffMenuCommand, function()
@@ -102,47 +71,21 @@ RegisterCommand(Config.Commands.Staff, function()
   end
 end, false)
 
-RegisterCommand(Config.Commands.Vip, function()
-  if MZOrgMenuRouter.ShouldUseOrganizationMenu() then
-    MZOrgMenuRouter.OpenOrganizations('vip', Config.Commands.Vip)
-  elseif MZOrgMenuRouter.CanUseNui() then
-    openPanel('vip', 'vip')
+RegisterNetEvent('mz_org:client:terminalFallbackResult', function(ok, err)
+  if ok == true then
+    fallbackOpen = true
+    openPanel('legal', 'legal')
   else
-    MZOrgMenuCommon.Notify('Nenhuma interface disponivel.', 'error')
+    MZOrgMenuCommon.Notify(tostring(err or 'Terminal indisponivel.'), 'error')
   end
-end, false)
+end)
 
-RegisterCommand(Config.Commands.Business, function()
-  if MZOrgMenuRouter.ShouldUseOrganizationMenu() then
-    MZOrgMenuRouter.OpenOrganizations('business', Config.Commands.Business)
-  elseif MZOrgMenuRouter.CanUseNui() then
-    openPanel('business', 'business')
-  else
-    MZOrgMenuCommon.Notify('Nenhuma interface disponivel.', 'error')
-  end
-end, false)
-
-RegisterCommand(Config.Commands.Government, function()
-  if MZOrgMenuRouter.ShouldUseOrganizationMenu() then
-    MZOrgMenuRouter.OpenOrganizations('government', Config.Commands.Government)
-  elseif MZOrgMenuRouter.CanUseNui() then
-    openPanel('government', 'government')
-  else
-    MZOrgMenuCommon.Notify('Nenhuma interface disponivel.', 'error')
-  end
-end, false)
-
-RegisterCommand(Config.Commands.Event, function()
-  if MZOrgMenuRouter.ShouldUseOrganizationMenu() then
-    MZOrgMenuRouter.OpenOrganizations('event', Config.Commands.Event)
-  elseif MZOrgMenuRouter.CanUseNui() then
-    openPanel('event', 'event')
-  else
-    MZOrgMenuCommon.Notify('Nenhuma interface disponivel.', 'error')
-  end
-end, false)
+RegisterNetEvent('mz_org:client:terminalFallbackRevoked', function()
+  if fallbackOpen then closePanel() end
+end)
 
 RegisterNUICallback('close', function(_, cb)
+  TriggerServerEvent('mz_org:server:terminalFallbackClose')
   closePanel()
   cb({ ok = true })
 end)
@@ -165,6 +108,10 @@ end)
 
 RegisterNUICallback('orgs:updateBasic', function(data, cb)
   sendServerRequest('mz_org:server:updateOrgBasic', data, cb)
+end)
+
+RegisterNUICallback('orgs:updateLogo', function(data, cb)
+  sendServerRequest('mz_org:server:updateOrgLogo', data, cb)
 end)
 
 RegisterNUICallback('orgs:createGrade', function(data, cb)

@@ -23,7 +23,7 @@ export type OrganizationContext = {
   entryAllowed?: boolean
   readOnly?: boolean
   flags?: { hasSalary?: boolean; hasSharedAccount?: boolean; hasStorage?: boolean }
-  presentation?: { key?: string; label?: string; panelTitle?: string; title?: string; icon?: string; accent?: string; accent2?: string; theme?: { accent?: string; accent2?: string } }
+  presentation?: { key?: string; label?: string; panelTitle?: string; title?: string; icon?: string; logoUrl?: string | null; accent?: string; accent2?: string; theme?: { accent?: string; accent2?: string } }
 }
 
 export type StaffContext = {
@@ -50,6 +50,8 @@ export type Session = {
 }
 
 export type OrgSummary = {
+  organizationRevision?: number
+  presentation?: OrganizationContext["presentation"]
   code: string
   name: string
   type: string

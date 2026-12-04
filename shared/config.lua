@@ -62,3 +62,9 @@ Config.DefaultGangGrades = {
   { level = 3, code = 'gerente', name = 'Gerente', salary = 0, inherits_level = 2 },
   { level = 4, code = 'lider', name = 'Líder', salary = 0, inherits_level = 3 }
 }
+
+-- Same fixed computer as sd-computers/configs/shared/computers.lua.
+Config.Terminal = {
+  computerId = 'mrpd_frontdesk', orgCode = 'police',
+  coords = { x = 441.62, y = -979.52, z = 30.68 }, radius = 2.0, bucket = 0
+}

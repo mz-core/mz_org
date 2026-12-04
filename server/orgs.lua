@@ -23,6 +23,7 @@ end
 
 local CreateOrgRateLimit = {}
 local UpdateOrgBasicRateLimit = {}
+local UpdateOrgLogoRateLimit = {}
 local GradeActionRateLimit = {}
 local ArchiveActionRateLimit = {}
 
@@ -241,6 +242,8 @@ local function normalizeOrg(row, playerContext)
     locked = asBool(row.locked or row.is_locked),
     protected = asBool(row.protected or row.is_protected),
     memberCount = tonumber(row.memberCount or row.member_count),
+    organizationRevision = tonumber(row.organizationRevision),
+    presentation = MZOrgMenuProfiles.Resolve(row.type or row.type_code, type(row.config) == 'table' and row.config.ui or nil),
     playerRole = context and (context.gradeCode or context.grade_code or (grade and grade.code)) or nil,
     grade = context and (tonumber(context.grade) or tonumber(context.grade_level) or (grade and tonumber(grade.level))) or nil,
     gradeCode = context and tostring(context.gradeCode or context.grade_code or (grade and grade.code) or '') or nil
@@ -255,6 +258,7 @@ local function canManageOrgs(src)
   if isOwner(src) then return true end
 
   return MZOrgSecurity.HasGlobalPermission(src, 'staff.orgs.view')
+    or MZOrgSecurity.HasGlobalPermission(src, 'staff.orgs.appearance')
     or MZOrgSecurity.HasGlobalPermission(src, 'staff.orgs.manage')
     or MZOrgSecurity.HasGlobalPermission(src, 'staff.orgs.create')
     or MZOrgSecurity.HasGlobalPermission(src, 'staff.orgs.set_leader')
@@ -335,6 +339,44 @@ RegisterNetEvent('mz_org:server:getOrg', function(requestId, payload)
 
   local contextByCode = mapContextByCode(getPlayerContext(src))
   sendResponse(src, requestId, ok(normalizeOrg(row, contextByCode)))
+end)
+
+RegisterNetEvent('mz_org:server:updateOrgLogo', function(requestId, payload)
+  local src = source
+  if type(payload) ~= 'table' then sendResponse(src, requestId, fail('Dados invalidos.')) return end
+  local code = MZOrgMenuMutations.NormalizeOrgCode(payload.orgCode)
+  local revision = tonumber(payload.organizationRevision)
+  local sessionRevision = payload.sessionRevision
+  local reason = MZOrgMenuMutations.NormalizeReason(payload.reason)
+  local requestNumber = tonumber(requestId)
+  if not code or not revision or revision < 1 or revision ~= math.floor(revision)
+    or not requestNumber or requestNumber < 1 or requestNumber ~= math.floor(requestNumber)
+    or not reason then sendResponse(src, requestId, fail('Dados invalidos.')) return end
+  if not MZOrgSession.IsStaffRevision(src, sessionRevision) then
+    sendResponse(src, requestId, fail('Sessao expirada. Atualize o painel.')) return
+  end
+  if not isOwner(src) and not MZOrgSecurity.HasGlobalPermission(src, 'staff.orgs.appearance') then
+    sendResponse(src, requestId, fail('Sem permissao para alterar aparencia.')) return
+  end
+  if payload.logoUrl ~= false and not MZOrgMenuProfiles.ValidLogoUrl(payload.logoUrl) then
+    sendResponse(src, requestId, fail('URL da logo invalida.')) return
+  end
+  local now = GetGameTimer()
+  if UpdateOrgLogoRateLimit[src] and now - UpdateOrgLogoRateLimit[src] < 3000 then
+    sendResponse(src, requestId, fail('Aguarde alguns segundos e tente novamente.')) return
+  end
+  UpdateOrgLogoRateLimit[src] = now
+  local success, result = safeExport('mz_org', 'UpdateStaffOrganizationAppearance', src, {
+    orgCode = code, organizationRevision = revision, reason = reason,
+    overrides = payload.logoUrl ~= false and { logoUrl = payload.logoUrl } or {},
+    remove = payload.logoUrl == false and { 'logoUrl' } or {},
+    context = { requestId = requestNumber, sessionId = sessionRevision, sessionRevision = sessionRevision,
+      contextKey = 'staff:organizations', module = 'organizations', orgCode = code }
+  })
+  if success ~= true then
+    sendResponse(src, requestId, { ok = false, error = 'Nao foi possivel atualizar a logo.', errorCode = result }) return
+  end
+  sendResponse(src, requestId, ok(result))
 end)
 
 RegisterNetEvent('mz_org:server:createOrgFromTemplate', function(requestId, payload)

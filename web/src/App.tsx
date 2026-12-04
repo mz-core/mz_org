@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ComponentProps, ComponentType, CSSProperties, FormEvent, ReactNode } from "react"
 import {
   Activity, ArrowDownLeft, ArrowLeft, ArrowUp, ArrowUpRight, Banknote,
@@ -11,8 +11,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { ComputerPhoto } from "@/components/ComputerPhoto"
 import { dateTime, hasAny, initials, maskCitizenId, money } from "@/lib/format"
 import { isPreview, postNui } from "@/lib/nui"
+import { postComputer, whenComputer } from "@/lib/computer"
 import { getMockSession } from "@/lib/mock"
 import { emptyViewData } from "@/lib/types"
 import type { AccessGrade, Goal, Member, OrganizationContext, OrgLog, OrgSummary, PageKey, Recruitment, Session, ViewData } from "@/lib/types"
@@ -25,7 +27,7 @@ const copy = {
 }
 
 type OpenPayload = { initialModule?: string; mode?: string; panelMode?: string }
-type ModalKind = "invite" | "promote" | "demote" | "remove" | "leader" | "bank" | "recruit-create" | "recruit-approve" | "recruit-reject" | "recruit-cancel" | "goal-create" | "org-create" | "org-edit" | "org-archive" | "org-reactivate" | "grade-create" | "grade-edit" | "grade-disable" | "grade-reactivate" | "permission-add" | "permission-remove"
+type ModalKind = "logo" | "invite" | "promote" | "demote" | "remove" | "leader" | "bank" | "recruit-create" | "recruit-approve" | "recruit-reject" | "recruit-cancel" | "goal-create" | "org-create" | "org-edit" | "org-archive" | "org-reactivate" | "grade-create" | "grade-edit" | "grade-disable" | "grade-reactivate" | "permission-add" | "permission-remove"
 type ModalState = { kind: ModalKind; item?: Member | Recruitment | OrgSummary | AccessGrade; action?: "deposit" | "withdraw" } | null
 
 const pageMeta: Record<PageKey, { label: string; icon: ComponentType<{ className?: string }>; feature?: string }> = {
@@ -43,8 +45,9 @@ const pageMeta: Record<PageKey, { label: string; icon: ComponentType<{ className
 const previewOpen = isPreview()
 const previewSession = previewOpen ? getMockSession() : null
 
-export function App() {
-  const [open, setOpen] = useState(previewOpen)
+export function App({ sd = false }: { sd?: boolean }) {
+  const send = sd ? postComputer : postNui
+  const [open, setOpen] = useState(sd || previewOpen)
   const [session, setSession] = useState<Session | null>(previewSession)
   const [mode, setMode] = useState(previewOpen ? "hub" : "hub")
   const [activeOrgCode, setActiveOrgCode] = useState(previewSession?.organizations[0]?.code ?? "")
@@ -57,11 +60,16 @@ export function App() {
   const [toast, setToast] = useState("")
   const [modal, setModal] = useState<ModalState>(null)
   const [busy, setBusy] = useState(false)
+  const [logoUrl, setLogoUrl] = useState("")
   const [reloadToken, setReloadToken] = useState(0)
+  const appliedRevision = useRef<string | null>(null)
+  const requestedModeRef = useRef("hub")
+  const sessionRequestFailed = useRef(false)
+  const refreshingRevision = useRef(false)
 
   const organizations = session?.organizations ?? session?.contexts ?? []
   const activeOrg = organizations.find((org) => org.code === activeOrgCode) ?? null
-  const staff = session?.staff ?? session?.staffContext ?? null
+  const staff = sd ? null : session?.staff ?? session?.staffContext ?? null
   const staffPermissions = staff?.permissions ?? staff?.capabilities ?? []
   const activeCode = staffOrg?.code ?? activeOrg?.code ?? ""
   const contextKey = staffOrg || page === "staff" || page === "staffLogs" ? "staff" : activeOrg ? `org:${activeOrg.code}` : "hub"
@@ -77,6 +85,8 @@ export function App() {
   }, [])
 
   const applySession = useCallback((next: Session, requestedMode = mode) => {
+    if (next.revision && appliedRevision.current === next.revision) return
+    appliedRevision.current = next.revision
     const contexts = next.organizations ?? next.contexts ?? []
     const requested = typeof next.requestedEntry === "object" ? next.requestedEntry : null
     const wantedType = requested?.requestedType || (requestedMode === "illegal" ? "gang" : ["legal", "business", "government", "vip", "event"].includes(requestedMode) ? requestedMode : null)
@@ -92,24 +102,49 @@ export function App() {
 
   const requestSession = useCallback(async (payload: OpenPayload) => {
     const requestedMode = payload.mode || payload.panelMode || "hub"
+    requestedModeRef.current = requestedMode
     setMode(requestedMode)
     setSessionLoading(true)
     setError(null)
     const requestedEntry = requestedMode === "staff" ? "staff" : requestedMode === "hub" ? "hub" : "organization"
     const requestedType = requestedEntry === "organization" ? (requestedMode === "illegal" ? "gang" : requestedMode) : null
-    const result = await postNui<Session>("session:get", { requestedEntry, requestedType, command: requestedMode })
-    if (result.ok && result.data) applySession(result.data, requestedMode)
-    else if (!result.ok) { setSessionLoading(false); setError(result.error) }
-  }, [applySession])
+    const result = await send<Session>("session:get", { requestedEntry, requestedType, command: requestedMode })
+    if (result.ok && result.data) { sessionRequestFailed.current = false; applySession(result.data, requestedMode); setSessionLoading(false) }
+    else { sessionRequestFailed.current = true; setSessionLoading(false); setError(result.ok ? "Sessao indisponivel." : result.error) }
+  }, [applySession, send])
 
   const close = useCallback(() => {
     setOpen(false)
     setModal(null)
     setData(emptyViewData())
-    void postNui("close")
-  }, [])
+    if (sd) void whenComputer().then((computer) => computer.window.close())
+    else void postNui("close")
+  }, [sd])
 
   useEffect(() => {
+    if (!sd) return
+    let live = true
+    let unsubscribe: (() => void) | undefined
+    const refresh = () => {
+      if (refreshingRevision.current) return
+      refreshingRevision.current = true
+      setSession(null); setData(emptyViewData()); setModal(null)
+      void requestSession({ mode: "hub" }).finally(() => { refreshingRevision.current = false })
+    }
+    window.addEventListener("org:stale-revision", refresh)
+    void whenComputer().then((computer) => {
+      if (!live) return
+      unsubscribe = computer.onMessage("org:session:revoked", () => {
+        setSession(null); setData(emptyViewData()); setModal(null); setOpen(false)
+        computer.window.close()
+      })
+      void requestSession({ mode: "hub" })
+    })
+    return () => { live = false; unsubscribe?.(); window.removeEventListener("org:stale-revision", refresh) }
+  }, [sd, requestSession])
+
+  useEffect(() => {
+    if (sd) return
     const onMessage = (event: MessageEvent) => {
       const message = event.data ?? {}
       if (message.action === "open") {
@@ -119,7 +154,7 @@ export function App() {
         setOpen(false)
         setModal(null)
       } else if (message.action === "session:set" && message.payload) {
-        applySession(message.payload, mode)
+        applySession(message.payload, requestedModeRef.current)
       }
     }
     const onKey = (event: KeyboardEvent) => {
@@ -134,7 +169,7 @@ export function App() {
     window.addEventListener("message", onMessage)
     window.addEventListener("keydown", onKey, true)
     return () => { window.removeEventListener("message", onMessage); window.removeEventListener("keydown", onKey, true) }
-  }, [applySession, close, modal, mode, open, requestSession])
+  }, [applySession, close, modal, mode, open, requestSession, sd])
 
   useEffect(() => {
     if (!open || !session || sessionLoading) return
@@ -142,7 +177,7 @@ export function App() {
     const load = async () => {
       setLoading(true)
       setError(null)
-      const ask = <T,>(event: string, payload: Record<string, unknown> = {}) => postNui<T>(event, payload, session.revision, contextKey)
+      const ask = <T,>(event: string, payload: Record<string, unknown> = {}) => send<T>(event, payload, session.revision, contextKey)
       try {
         if (page === "staff" && !staffOrg) {
           const result = await ask<OrgSummary[]>("orgs:list")
@@ -201,19 +236,19 @@ export function App() {
     }
     void load()
     return () => { cancelled = true }
-  }, [activeCode, contextKey, open, page, reloadToken, session, sessionLoading, staff, staffOrg])
+  }, [activeCode, contextKey, open, page, reloadToken, session, sessionLoading, staff, staffOrg, send])
 
   const mutate = useCallback(async (event: string, payload: Record<string, unknown>, success: string) => {
     if (!session) return false
     setBusy(true)
-    const result = await postNui(event, payload, session.revision, contextKey)
+    const result = await send(event, payload, session.revision, contextKey)
     setBusy(false)
     if (!result.ok) { flash(result.error); return false }
     setModal(null)
     flash(success)
     setReloadToken((value) => value + 1)
     return true
-  }, [contextKey, flash, session])
+  }, [contextKey, flash, session, send])
 
   const submitModal = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -221,6 +256,18 @@ export function App() {
     const form = Object.fromEntries(new FormData(event.currentTarget).entries())
     const reason = String(form.reason || "")
     const item = modal.item
+    if (modal.kind === "logo" && staffOrg && session && !sd) {
+      if (!session.user.isOwner && !hasAny(staffPermissions, ["staff.orgs.appearance"])) return
+      if (!staffOrg.organizationRevision) { flash("Atualize a organização antes de editar a logo."); return }
+      setBusy(true)
+      const result = await postNui("orgs:updateLogo", { orgCode: staffOrg.code, organizationRevision: staffOrg.organizationRevision, sessionRevision: session.revision, reason, logoUrl: logoUrl.trim() || false }, session.revision, "staff")
+      setBusy(false)
+      if (!result.ok) { flash(result.error); return }
+      setModal(null); setStaffOrg(null)
+      await requestSession({ mode: "staff" })
+      flash("Logo atualizada.")
+      return
+    }
     if (modal.kind === "invite") await mutate("members:invite", { orgCode: activeCode, citizenid: form.citizenid, gradeCode: form.gradeCode || undefined }, "Convite enviado.")
     if (["promote", "demote", "remove"].includes(modal.kind)) await mutate(`members:${modal.kind}`, { orgCode: activeCode, citizenid: (item as Member).citizenid }, modal.kind === "remove" ? "Membro removido." : "Cargo atualizado.")
     if (modal.kind === "leader") await mutate("members:setLeader", { orgCode: activeCode, citizenid: form.citizenid || (item as Member | undefined)?.citizenid, reason }, "Liderança atualizada.")
@@ -255,9 +302,9 @@ export function App() {
   if (!open) return null
 
   return (
-    <main className="mz-stage" data-testid="mz-org-root" data-open="true">
+    <main className={sd ? "mz-stage sd-stage mirror-block" : "mz-stage"} data-testid="mz-org-root" data-open="true">
       <section className="mz-org-surface" data-org-type={surfaceType} style={surfaceStyle}>
-        <Header session={session} activeOrg={activeOrg} staffOrg={staffOrg} organizations={organizations} mode={mode} onSelectOrg={(code) => { setStaffOrg(null); setActiveOrgCode(code); setPage("overview"); setData(emptyViewData()) }} onClose={close} />
+        <Header sd={sd} session={session} activeOrg={activeOrg} staffOrg={staffOrg} organizations={organizations} mode={mode} onSelectOrg={(code) => { setStaffOrg(null); setActiveOrgCode(code); setPage("overview"); setData(emptyViewData()) }} onClose={close} />
         <nav className="shell-nav" aria-label="Seções da organização">
           {staffOrg ? <Button variant="ghost" size="sm" onClick={() => { setStaffOrg(null); setPage("staff") }}><ArrowLeft /> Organizações</Button> : null}
           {availablePages.map((key) => <NavButton key={key} page={key} active={page === key} onClick={() => setPage(key)} />)}
@@ -266,9 +313,9 @@ export function App() {
         </nav>
 
         <div className="shell-body">
-          {sessionLoading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={() => setReloadToken((value) => value + 1)} /> : !session ? <EmptyState title="Sessão indisponível" description="Reabra o painel para solicitar um novo contexto." /> : (
+          {sessionLoading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={() => { if (sessionRequestFailed.current || !session) void requestSession({ mode: requestedModeRef.current }); else setReloadToken((value) => value + 1) }} /> : !session ? <EmptyState title="Sessão indisponível" description="Reabra o painel para solicitar um novo contexto." /> : (
             <>
-              {!activeOrg && !staffOrg && page !== "staff" && page !== "staffLogs" ? <Hub session={session} onSelect={(code) => { setActiveOrgCode(code); setPage("overview") }} onStaff={() => setPage("staff")} /> : null}
+              {!activeOrg && !staffOrg && page !== "staff" && page !== "staffLogs" ? <Hub session={sd ? { ...session, staff: null, staffContext: null } : session} onSelect={(code) => { setActiveOrgCode(code); setPage("overview") }} onStaff={() => setPage("staff")} /> : null}
               {(activeOrg || staffOrg) && page === "overview" ? <Overview org={staffOrg ?? activeOrg!} data={data} loading={loading} onPage={setPage} /> : null}
               {(activeOrg || staffOrg) && page === "members" ? <Members orgCode={activeCode} context={activeOrg} items={data.members} loading={loading} onModal={setModal} /> : null}
               {(activeOrg || staffOrg) && page === "access" ? <Access model={data.access} loading={loading} canManage={Boolean(staffOrg && hasAny(staffPermissions, ["staff.orgs.manage"]))} onModal={setModal} /> : null}
@@ -277,13 +324,13 @@ export function App() {
               {(activeOrg || staffOrg) && page === "goals" ? <Goals context={activeOrg} items={data.goals} loading={loading} onModal={setModal} /> : null}
               {page === "logs" ? <Logs items={data.logs} loading={loading} /> : null}
               {page === "staffLogs" ? <Logs items={data.logs} loading={loading} /> : null}
-              {page === "staff" ? <Staff organizations={data.organizations} selected={staffOrg} access={data.access} loading={loading} permissions={staffPermissions} onSelect={(org) => { setStaffOrg(org); setData((current) => ({ ...current, access: null })) }} onModal={setModal} /> : null}
+              {page === "staff" ? <Staff organizations={data.organizations} selected={staffOrg} access={data.access} loading={loading} permissions={staffPermissions} canEditLogo={Boolean(session.user.isOwner || hasAny(staffPermissions, ["staff.orgs.appearance"]))} onSelect={(org) => { setStaffOrg(org); setData((current) => ({ ...current, access: null })) }} onModal={(value) => { if (value?.kind === "logo") setLogoUrl(staffOrg?.presentation?.logoUrl || ""); setModal(value) }} /> : null}
             </>
           )}
         </div>
 
       </section>
-      <ActionDialog modal={modal} busy={busy} onOpenChange={(value) => !value && setModal(null)} onSubmit={submitModal} activeOrg={staffOrg ?? activeOrg} />
+      <ActionDialog logoUrl={logoUrl} onLogoUrl={setLogoUrl} modal={modal} busy={busy} onOpenChange={(value) => !value && setModal(null)} onSubmit={submitModal} activeOrg={staffOrg ?? activeOrg} />
       {toast ? <div className="toast" role="status"><CheckCircle2 /> {toast}</div> : null}
     </main>
   )
@@ -295,7 +342,7 @@ function NavButton({ page, active, onClick }: { page: PageKey; active: boolean; 
   return <button className={active ? "active" : ""} onClick={onClick}><Icon className="size-4" /><span>{meta.label}</span></button>
 }
 
-function Header({ session, activeOrg, staffOrg, organizations, mode, onSelectOrg, onClose }: { session: Session | null; activeOrg: OrganizationContext | null; staffOrg: OrgSummary | null; organizations: OrganizationContext[]; mode: string; onSelectOrg: (code: string) => void; onClose: () => void }) {
+function Header({ sd, session, activeOrg, staffOrg, organizations, mode, onSelectOrg, onClose }: { sd: boolean; session: Session | null; activeOrg: OrganizationContext | null; staffOrg: OrgSummary | null; organizations: OrganizationContext[]; mode: string; onSelectOrg: (code: string) => void; onClose: () => void }) {
   const [switcher, setSwitcher] = useState(false)
   const org = staffOrg ?? activeOrg
   const orgDetail = staffOrg
@@ -303,19 +350,25 @@ function Header({ session, activeOrg, staffOrg, organizations, mode, onSelectOrg
     : activeOrg?.grade?.name ?? "Organização"
   return (
     <header className="shell-header">
-      <div className="brand" aria-label="MZ Organizações"><span className="brand-mark">MZ</span><strong>mz<span>.org</span></strong><i>{activeOrg?.presentation?.label || (staffOrg ? "STAFF" : "ORG")}</i></div>
+      <div className="brand" aria-label="MZ Organizações"><strong>mz<span>.org</span></strong><i>{activeOrg?.presentation?.label || (staffOrg ? "STAFF" : "ORG")}</i></div>
       <div className="header-divider" />
-      {org ? <div className="org-switcher-wrap"><button className="org-switcher" onClick={() => setSwitcher((value) => !value)} aria-expanded={switcher}><span className="avatar emblem">{initials(org.name)}</span><span><strong>{org.name}</strong><small>{org.type} · {orgDetail}</small></span>{organizations.length > 1 && !staffOrg ? <ChevronDown /> : null}</button>{switcher && organizations.length > 1 && !staffOrg ? <div className="org-menu">{organizations.map((item) => <button key={item.code} onClick={() => { onSelectOrg(item.code); setSwitcher(false) }}><span className="avatar">{initials(item.name)}</span><span><strong>{item.name}</strong><small>{item.type}</small></span>{item.code === activeOrg?.code ? <Check /> : null}</button>)}</div> : null}</div> : <div className="org-placeholder"><Building2 /><span><strong>{mode === "staff" ? "Administração Staff" : "Central de organizações"}</strong><small>Selecione um contexto</small></span></div>}
+      {org ? <div className="org-switcher-wrap"><button className="org-switcher" onClick={() => setSwitcher((value) => !value)} aria-expanded={switcher}><OrgEmblem name={org.name} logoUrl={org.presentation?.logoUrl} /><span><strong>{org.name}</strong><small>{org.type} · {orgDetail}</small></span>{organizations.length > 1 && !staffOrg ? <ChevronDown /> : null}</button>{switcher && organizations.length > 1 && !staffOrg ? <div className="org-menu">{organizations.map((item) => <button key={item.code} onClick={() => { onSelectOrg(item.code); setSwitcher(false) }}><OrgEmblem name={item.name} logoUrl={item.presentation?.logoUrl} compact /><span><strong>{item.name}</strong><small>{item.type}</small></span>{item.code === activeOrg?.code ? <Check /> : null}</button>)}</div> : null}</div> : <div className="org-placeholder"><Building2 /><span><strong>{mode === "staff" ? "Administração Staff" : "Central de organizações"}</strong><small>Selecione um contexto</small></span></div>}
       <div className="header-spacer" />
-      <div className="current-user"><span className="semantic-dot online" /><span><small>{session?.user.isOwner ? "Owner" : activeOrg?.grade?.name ?? "Membro"}</small><strong>{session?.user.name ?? "Carregando"}</strong></span><span className="avatar">{initials(session?.user.name ?? "MZ")}</span></div>
-      <Button variant="ghost" size="icon-sm" aria-label="Fechar painel" onClick={onClose}><LogOut /></Button>
+      <div className="current-user"><span className="semantic-dot online" /><span><small>{session?.user.isOwner ? "Owner" : activeOrg?.grade?.name ?? "Membro"}</small><strong>{session?.user.name ?? "Carregando"}</strong></span>{sd ? <ComputerPhoto name={session?.user.name ?? "MZ"} /> : <span className="avatar">{initials(session?.user.name ?? "MZ")}</span>}</div>
+      {!sd ? <Button variant="ghost" size="icon-sm" aria-label="Fechar painel" onClick={onClose}><LogOut /></Button> : null}
     </header>
   )
 }
 
 function Hub({ session, onSelect, onStaff }: { session: Session; onSelect: (code: string) => void; onStaff: () => void }) {
   const contexts = session.organizations ?? []
-  return <div className="hub"><SectionHeading eyebrow="CENTRAL MZ" title="Escolha uma organização" />{contexts.length ? <div className="hub-grid">{contexts.map((org) => <Card key={org.code} className="context-card"><CardContent><span className="avatar emblem">{initials(org.name)}</span><div><strong>{org.name}</strong><small>{org.presentation?.label || org.type} · {org.grade?.name}</small></div><Button variant="ghost" size="icon-sm" onClick={() => onSelect(org.code)} aria-label={`Abrir ${org.name}`}><ChevronRight /></Button></CardContent></Card>)}</div> : <EmptyState title="Sem vínculo ativo" description="Nenhuma organização disponível." />}{session.staff ? <Button variant="outline" onClick={onStaff}><ShieldCheck /> Abrir Staff</Button> : null}</div>
+  return <div className="hub"><SectionHeading eyebrow="CENTRAL MZ" title="Escolha uma organização" />{contexts.length ? <div className="hub-grid">{contexts.map((org) => <Card key={org.code} className="context-card"><CardContent><OrgEmblem name={org.name} logoUrl={org.presentation?.logoUrl} /><div><strong>{org.name}</strong><small>{org.presentation?.label || org.type} · {org.grade?.name}</small></div><Button variant="ghost" size="icon-sm" onClick={() => onSelect(org.code)} aria-label={`Abrir ${org.name}`}><ChevronRight /></Button></CardContent></Card>)}</div> : <EmptyState title="Sem vínculo ativo" description="Nenhuma organização disponível." />}{session.staff ? <Button variant="outline" onClick={onStaff}><ShieldCheck /> Abrir Staff</Button> : null}</div>
+}
+
+function OrgEmblem({ name, logoUrl, compact = false }: { name: string; logoUrl?: string | null; compact?: boolean }) {
+  const [failedUrl, setFailedUrl] = useState("")
+  const safeUrl = typeof logoUrl === "string" && /^https:\/\//i.test(logoUrl) ? logoUrl : ""
+  return <span className={compact ? "avatar" : "avatar emblem"}>{safeUrl && failedUrl !== safeUrl ? <img src={safeUrl} alt="" onError={() => setFailedUrl(safeUrl)} className="org-logo-image" referrerPolicy="no-referrer" /> : initials(name)}</span>
 }
 
 function SectionHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description?: string; action?: ReactNode }) {
@@ -395,26 +448,27 @@ function Logs({ items, loading }: { items: OrgLog[]; loading: boolean }) {
   return <><SectionHeading eyebrow="TRILHA DE AUDITORIA" title="Histórico" description="Mudanças e ações recentes." /><div className="log-toolbar"><label><Search /><Input aria-label="Buscar atividade" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar atividade…" /></label><span>{filtered.length} eventos</span></div><div className="history-feed">{filtered.map((item) => <article key={item.id}><time>{dateTime(item.createdAt)}</time><i className={`semantic-dot ${item.severity === "error" ? "danger" : item.severity === "warning" ? "warning" : "info"}`} /><div><strong>{item.message || item.action || "Atividade"}</strong><small>{[item.category, item.actorName, item.targetName, item.reason].filter(Boolean).join(" · ")}</small></div></article>)}{!filtered.length ? <EmptyState title="Nenhum evento encontrado" description="Ajuste a busca ou aguarde novas atividades." /> : null}</div></>
 }
 
-function Staff({ organizations, selected, access, loading, permissions, onSelect, onModal }: { organizations: OrgSummary[]; selected: OrgSummary | null; access: ViewData["access"]; loading: boolean; permissions: string[]; onSelect: (org: OrgSummary) => void; onModal: (value: ModalState) => void }) {
+function Staff({ organizations, selected, access, loading, permissions, canEditLogo, onSelect, onModal }: { organizations: OrgSummary[]; selected: OrgSummary | null; access: ViewData["access"]; loading: boolean; permissions: string[]; canEditLogo: boolean; onSelect: (org: OrgSummary) => void; onModal: (value: ModalState) => void }) {
   const [query, setQuery] = useState("")
   const canManage = hasAny(permissions, ["staff.orgs.manage"])
   const canCreate = hasAny(permissions, ["staff.orgs.create"])
   if (loading) return <LoadingState />
-  if (selected) return <><SectionHeading eyebrow="ADMINISTRAÇÃO STAFF" title={selected.name} description={`${selected.code} · ${selected.type} · ${selected.status || (selected.active === false ? "inactive" : "active")}`} action={<div className="heading-actions">{canManage ? <Button variant="outline" onClick={() => onModal({ kind: "org-edit", item: selected })}>Editar organização</Button> : null}{canManage ? <Button variant="destructive" onClick={() => onModal({ kind: selected.active === false || selected.status === "inactive" ? "org-reactivate" : "org-archive", item: selected })}>{selected.active === false || selected.status === "inactive" ? "Reativar" : "Arquivar"}</Button> : null}</div>} /><div className="staff-detail-grid"><Card><CardHeader><CardTitle>Configuração</CardTitle><CardDescription>Recursos disponíveis.</CardDescription></CardHeader><CardContent className="fact-list"><div><span>Salários</span><strong>{selected.hasSalary ? "Ativo" : "Inativo"}</strong></div><div><span>Conta compartilhada</span><strong>{selected.hasSharedAccount ? "Ativa" : "Inativa"}</strong></div><div><span>Armazenamento</span><strong>{selected.hasStorage ? "Ativo" : "Inativo"}</strong></div><div><span>Membros</span><strong>{selected.memberCount ?? 0}</strong></div></CardContent></Card><Card><CardHeader><CardTitle>Liderança</CardTitle><CardDescription>Defina quem lidera esta organização.</CardDescription></CardHeader><CardContent>{hasAny(permissions, ["staff.orgs.set_leader"]) ? <Button variant="outline" onClick={() => onModal({ kind: "leader" })}>Definir líder</Button> : <p className="permission-note">Sem permissão para transferir liderança.</p>}</CardContent></Card></div><Access model={access} loading={false} canManage={canManage} onModal={onModal} /></>
+  if (selected) return <><SectionHeading eyebrow="ADMINISTRAÇÃO STAFF" title={selected.name} description={`${selected.code} · ${selected.type} · ${selected.status || (selected.active === false ? "inactive" : "active")}`} action={<div className="heading-actions">{canEditLogo ? <Button variant="outline" onClick={() => onModal({ kind: "logo", item: selected })}>Alterar logo</Button> : null}{canManage ? <Button variant="outline" onClick={() => onModal({ kind: "org-edit", item: selected })}>Editar organização</Button> : null}{canManage ? <Button variant="destructive" onClick={() => onModal({ kind: selected.active === false || selected.status === "inactive" ? "org-reactivate" : "org-archive", item: selected })}>{selected.active === false || selected.status === "inactive" ? "Reativar" : "Arquivar"}</Button> : null}</div>} /><div className="staff-detail-grid"><Card><CardHeader><CardTitle>Configuração</CardTitle><CardDescription>Recursos disponíveis.</CardDescription></CardHeader><CardContent className="fact-list"><div><span>Salários</span><strong>{selected.hasSalary ? "Ativo" : "Inativo"}</strong></div><div><span>Conta compartilhada</span><strong>{selected.hasSharedAccount ? "Ativa" : "Inativa"}</strong></div><div><span>Armazenamento</span><strong>{selected.hasStorage ? "Ativo" : "Inativo"}</strong></div><div><span>Membros</span><strong>{selected.memberCount ?? 0}</strong></div></CardContent></Card><Card><CardHeader><CardTitle>Liderança</CardTitle><CardDescription>Defina quem lidera esta organização.</CardDescription></CardHeader><CardContent>{hasAny(permissions, ["staff.orgs.set_leader"]) ? <Button variant="outline" onClick={() => onModal({ kind: "leader" })}>Definir líder</Button> : <p className="permission-note">Sem permissão para transferir liderança.</p>}</CardContent></Card></div><Access model={access} loading={false} canManage={canManage} onModal={onModal} /></>
   const filtered = organizations.filter((org) => `${org.name} ${org.code} ${org.type}`.toLowerCase().includes(query.toLowerCase()))
-  return <><SectionHeading eyebrow="ADMINISTRAÇÃO STAFF" title="Organizações" description="Gerencie organizações e acessos." action={canCreate ? <Button onClick={() => onModal({ kind: "org-create" })}><Plus /> Nova organização</Button> : undefined} /><div className="staff-toolbar"><label><Search /><Input aria-label="Buscar organizações" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por nome, código ou tipo…" /></label><span>{filtered.length} organizações</span></div><div className="org-table"><div className="table-head"><span>Organização</span><span>Tipo</span><span>Membros</span><span>Estado</span></div>{filtered.map((org) => <button key={org.code} onClick={() => onSelect(org)}><span className="avatar emblem">{initials(org.name)}</span><span><strong>{org.name}</strong><small>{org.code}</small></span><span>{org.type}</span><span>{org.memberCount ?? 0}</span><span className={`status ${org.active === false || org.status === "inactive" ? "inactive" : "active"}`}>{org.active === false || org.status === "inactive" ? "Inativa" : "Ativa"}</span><ChevronRight /></button>)}{!filtered.length ? <EmptyState title="Nenhuma organização encontrada" description="Ajuste a busca." /> : null}</div></>
+  return <><SectionHeading eyebrow="ADMINISTRAÇÃO STAFF" title="Organizações" description="Gerencie organizações e acessos." action={canCreate ? <Button onClick={() => onModal({ kind: "org-create" })}><Plus /> Nova organização</Button> : undefined} /><div className="staff-toolbar"><label><Search /><Input aria-label="Buscar organizações" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por nome, código ou tipo…" /></label><span>{filtered.length} organizações</span></div><div className="org-table"><div className="table-head"><span>Organização</span><span>Tipo</span><span>Membros</span><span>Estado</span></div>{filtered.map((org) => <button key={org.code} onClick={() => onSelect(org)}><OrgEmblem name={org.name} logoUrl={org.presentation?.logoUrl} /><span><strong>{org.name}</strong><small>{org.code}</small></span><span>{org.type}</span><span>{org.memberCount ?? 0}</span><span className={`status ${org.active === false || org.status === "inactive" ? "inactive" : "active"}`}>{org.active === false || org.status === "inactive" ? "Inativa" : "Ativa"}</span><ChevronRight /></button>)}{!filtered.length ? <EmptyState title="Nenhuma organização encontrada" description="Ajuste a busca." /> : null}</div></>
 }
 
-function ActionDialog({ modal, busy, onOpenChange, onSubmit, activeOrg }: { modal: ModalState; busy: boolean; onOpenChange: (value: boolean) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; activeOrg: OrganizationContext | OrgSummary | null }) {
+function ActionDialog({ logoUrl, onLogoUrl, modal, busy, onOpenChange, onSubmit, activeOrg }: { logoUrl: string; onLogoUrl: (value: string) => void; modal: ModalState; busy: boolean; onOpenChange: (value: boolean) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; activeOrg: OrganizationContext | OrgSummary | null }) {
   if (!modal) return null
   const member = modal.item as Member | undefined
-  const recruitment = modal.item as Recruitment | undefined
+  const recruitment = modal.kind.startsWith("recruit-") ? modal.item as Recruitment | undefined : undefined
   const org = modal.item as OrgSummary | undefined
   const grade = modal.item as AccessGrade | undefined
   const destructive = ["remove", "org-archive", "grade-disable"].includes(modal.kind)
-  const titles: Record<ModalKind, string> = { invite: "Convidar membro", promote: "Promover membro", demote: "Rebaixar membro", remove: "Remover membro", leader: "Definir liderança", bank: modal.action === "deposit" ? "Depositar na conta" : "Sacar da conta", "recruit-create": "Nova candidatura", "recruit-approve": "Aprovar candidatura", "recruit-reject": "Recusar candidatura", "recruit-cancel": "Arquivar candidatura", "goal-create": "Criar meta", "org-create": "Criar organização", "org-edit": "Editar organização", "org-archive": "Arquivar organização", "org-reactivate": "Reativar organização", "grade-create": "Criar cargo", "grade-edit": "Editar cargo", "grade-disable": "Desativar cargo", "grade-reactivate": "Reativar cargo", "permission-add": "Adicionar permissão", "permission-remove": "Remover permissão" }
+  const titles: Record<ModalKind, string> = { logo: "Logo da organização", invite: "Convidar membro", promote: "Promover membro", demote: "Rebaixar membro", remove: "Remover membro", leader: "Definir liderança", bank: modal.action === "deposit" ? "Depositar na conta" : "Sacar da conta", "recruit-create": "Nova candidatura", "recruit-approve": "Aprovar candidatura", "recruit-reject": "Recusar candidatura", "recruit-cancel": "Arquivar candidatura", "goal-create": "Criar meta", "org-create": "Criar organização", "org-edit": "Editar organização", "org-archive": "Arquivar organização", "org-reactivate": "Reativar organização", "grade-create": "Criar cargo", "grade-edit": "Editar cargo", "grade-disable": "Desativar cargo", "grade-reactivate": "Reativar cargo", "permission-add": "Adicionar permissão", "permission-remove": "Remover permissão" }
   const confirmations = new Set<ModalKind>(["promote", "demote", "remove", "org-archive", "org-reactivate", "grade-disable", "grade-reactivate"])
   return <Dialog open onOpenChange={onOpenChange}><DialogContent><DialogHeader><DialogTitle>{titles[modal.kind]}</DialogTitle><DialogDescription>{confirmations.has(modal.kind) ? `Confirme a ação em ${member?.name || org?.name || grade?.name || activeOrg?.name || "este registro"}.` : "Revise os dados antes de salvar."}</DialogDescription></DialogHeader><form className="dialog-form" autoComplete="off" onSubmit={onSubmit}>
+    {modal.kind === "logo" ? <><div className="logo-editor-preview"><OrgEmblem name={activeOrg?.name || "Organização"} logoUrl={logoUrl} /><span>Prévia da logo</span></div><label><span>URL HTTPS da imagem</span><Input type="url" name="logoUrl" value={logoUrl} onChange={(event) => onLogoUrl(event.target.value)} maxLength={512} placeholder="https://exemplo.com/logo.png" /></label><Button type="button" variant="outline" onClick={() => onLogoUrl("")}>Remover logo</Button><p className="permission-note">Deixe a URL vazia para usar as iniciais.</p><Field name="reason" label="Motivo" required /></> : null}
     {modal.kind === "invite" || modal.kind === "leader" || modal.kind === "recruit-create" ? <Field name="citizenid" label="CitizenID" required defaultValue={member?.citizenid} /> : null}
     {modal.kind === "invite" || modal.kind === "recruit-create" || modal.kind === "recruit-approve" ? <Field name="gradeCode" label="Código do cargo (opcional)" /> : null}
     {modal.kind === "bank" ? <><Field name="amount" label="Valor" type="number" min="1" step="1" required /><Field name="reason" label="Motivo" required /></> : null}

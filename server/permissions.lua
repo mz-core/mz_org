@@ -18,6 +18,7 @@ local function fail(errorMessage)
 end
 
 local function sendResponse(src, requestId, response)
+  if MZOrgTerminal.Deliver(requestId, response) then return end
   TriggerClientEvent('mz_org:client:serverResponse', src, requestId, response)
 end
 
@@ -105,8 +106,9 @@ local function normalizeAccessModel(row)
   }
 end
 
-RegisterNetEvent('mz_org:server:getOrgAccess', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:getOrgAccess', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'getOrgAccess') then return end
+  local src = terminalSource
   local orgCode = normalizeString(type(payload) == 'table' and payload.orgCode or nil, 48)
 
   if not orgCode then

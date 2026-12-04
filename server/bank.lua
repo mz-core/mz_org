@@ -20,6 +20,7 @@ local function fail(errorMessage)
 end
 
 local function sendResponse(src, requestId, response)
+  if MZOrgTerminal.Deliver(requestId, response) then return end
   TriggerClientEvent('mz_org:client:serverResponse', src, requestId, response)
 end
 
@@ -29,10 +30,10 @@ local function safeExport(resourceName, exportName, ...)
     return nil
   end
 
-  local args = { ... }
+  local args = table.pack(...)
   local success, result, extra = pcall(function()
     local resourceExports = exports[resourceName]
-    return resourceExports[exportName](resourceExports, table.unpack(args))
+    return resourceExports[exportName](resourceExports, table.unpack(args, 1, args.n))
   end)
 
   if not success then
@@ -126,8 +127,9 @@ local function normalizeBankAccount(row)
   }
 end
 
-RegisterNetEvent('mz_org:server:getOrgBank', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:getOrgBank', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'getOrgBank') then return end
+  local src = terminalSource
   local orgCode = normalizeString(type(payload) == 'table' and payload.orgCode or nil, 48)
 
   if not orgCode then
@@ -155,8 +157,9 @@ RegisterNetEvent('mz_org:server:getOrgBank', function(requestId, payload)
   sendResponse(src, requestId, ok(account))
 end)
 
-RegisterNetEvent('mz_org:server:listOrgBankTransactions', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:listOrgBankTransactions', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'listOrgBankTransactions') then return end
+  local src = terminalSource
   local orgCode = normalizeString(type(payload) == 'table' and payload.orgCode or nil, 48)
 
   if not orgCode then
@@ -181,8 +184,9 @@ RegisterNetEvent('mz_org:server:listOrgBankTransactions', function(requestId, pa
   sendResponse(src, requestId, ok(result))
 end)
 
-RegisterNetEvent('mz_org:server:depositOrgBank', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:depositOrgBank', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'depositOrgBank') then return end
+  local src = terminalSource
   payload = type(payload) == 'table' and payload or {}
   local orgCode = normalizeString(payload.orgCode, 48)
   local amount = normalizeAmount(payload.amount)
@@ -203,7 +207,7 @@ RegisterNetEvent('mz_org:server:depositOrgBank', function(requestId, payload)
     return
   end
 
-  local okResult, result = safeExport('mz_org', 'DepositOrgAccount', src, orgCode, amount, reason)
+  local okResult, result = safeExport('mz_org', 'DepositOrgAccount', src, orgCode, amount, reason, MZOrgTerminal.CommitGuard(src, payload, 'depositOrgBank'))
   if okResult == false then
     sendResponse(src, requestId, fail(translateBankError(result)))
     return
@@ -216,8 +220,9 @@ RegisterNetEvent('mz_org:server:depositOrgBank', function(requestId, payload)
   sendResponse(src, requestId, ok(result or {}))
 end)
 
-RegisterNetEvent('mz_org:server:withdrawOrgBank', function(requestId, payload)
-  local src = source
+MZOrgTerminal.RegisterLegacy('mz_org:server:withdrawOrgBank', function(terminalSource, requestId, payload)
+  if not MZOrgTerminal.Require(terminalSource, requestId, payload, 'withdrawOrgBank') then return end
+  local src = terminalSource
   payload = type(payload) == 'table' and payload or {}
   local orgCode = normalizeString(payload.orgCode, 48)
   local amount = normalizeAmount(payload.amount)
@@ -238,7 +243,7 @@ RegisterNetEvent('mz_org:server:withdrawOrgBank', function(requestId, payload)
     return
   end
 
-  local okResult, result = safeExport('mz_org', 'WithdrawOrgAccount', src, orgCode, amount, reason)
+  local okResult, result = safeExport('mz_org', 'WithdrawOrgAccount', src, orgCode, amount, reason, MZOrgTerminal.CommitGuard(src, payload, 'withdrawOrgBank'))
   if okResult == false then
     sendResponse(src, requestId, fail(translateBankError(result)))
     return

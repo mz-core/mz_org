@@ -4,7 +4,7 @@ game 'gta5'
 name 'mz_org'
 author 'Mazus'
 description 'Canonical Organization domain and modular organization panel'
-version '0.1.0'
+version '0.1.1'
 
 lua54 'yes'
 
@@ -52,6 +52,7 @@ client_scripts {
   'client/menu/organization.lua',
   'client/menu/router.lua',
   'client/duty_points.lua',
+  'client/terminal.lua',
   'client/main.lua'
 }
 
@@ -74,6 +75,7 @@ server_scripts {
   'server/vehicle_bridge.lua',
   'server/payroll.lua',
   'server/session.lua',
+  'server/terminal.lua',
   'server/menu_staff.lua',
   'server/menu_staff_mutations.lua',
   'server/menu_staff_operations.lua',
@@ -94,5 +96,7 @@ ui_page 'web/dist/index.html'
 
 files {
   'web/dist/index.html',
-  'web/dist/assets/*'
+  'web/dist/assets/*',
+  'web/sd-dist/sd.html',
+  'web/sd-dist/assets/*'
 }
